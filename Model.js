@@ -11,6 +11,8 @@ function own(object, key) {
 }
 
 var SECTOR_BYTES = 512
+// The longest reply to the public address lookup that is read at all.
+var TRACE_LIMIT = 4096
 // Who makes a card, by PCI vendor id or, for cards that are not on a PCI bus
 // (every ARM system-on-chip), by the name of its kernel driver.
 var VENDORS = {
@@ -360,6 +362,9 @@ function looksLikeAddress(value) {
 // an anonymising network ("T1").
 function parseTrace(text) {
   var found = { address: "", country: "" }
+  // A real reply is a few hundred characters. One that is far longer is not
+  // that reply, and is not worth reading through.
+  if (String(text || "").length > TRACE_LIMIT) return found
   var lines = String(text || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
     var at = lines[i].indexOf("=")

@@ -377,6 +377,27 @@ test("parseTrace reads the address and country and refuses anything else", () =>
   assert.deepEqual(Model.parseTrace("ip=$(reboot)\nloc=nl\n"), { address: "", country: "" })
   assert.deepEqual(Model.parseTrace("<html>blocked</html>"), { address: "", country: "" })
   assert.deepEqual(Model.parseTrace(""), { address: "", country: "" })
+  // A reply far longer than a real one is not read, even with an address in it.
+  assert.deepEqual(Model.parseTrace(reply + "x=".padEnd(5000, "y") + "\n"), { address: "", country: "" })
+})
+
+// The panel asks the service for extra work while a view is open. Whatever
+// it can ask for, it has to give back when it goes away.
+test("the panel gives back every watch it can ask the service for", () => {
+  const fs = require("node:fs")
+  const path = require("node:path")
+  const read = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8")
+  const offered = [...read("Service.qml").matchAll(/function (watch\w+)\(/g)].map(m => m[1]).sort()
+  const panel = read("Panel.qml")
+  const asked = [...panel.matchAll(/service\.(watch\w+)\(/g)].map(m => m[1]).sort()
+  const release = panel.match(/function releaseWatches\(\) \{[\s\S]*?\n  \}/)[0]
+  const given = [...release.matchAll(/held\.(watch\w+)\(false\)/g)].map(m => m[1]).sort()
+  assert.ok(offered.length >= 5)
+  assert.deepEqual(asked, offered)
+  assert.deepEqual(given, offered)
+  assert.match(panel, /Component\.onDestruction: releaseWatches\(\)/)
+  // Nothing asks the service directly, past the count of what to give back.
+  assert.equal([...panel.matchAll(/stats\.watch\w+\(/g)].length, 0)
 })
 
 test("flagEmoji turns a country code into its flag", () => {

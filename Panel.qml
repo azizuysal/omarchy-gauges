@@ -140,13 +140,47 @@ Panel {
     onTriggered: if (root.stats) root.stats.refreshDiskTemps()
   }
 
+  // Everything below asks the service to do extra work while a view is open,
+  // and the service counts who is asking. What this widget asked for has to
+  // be given back to the service it asked, when the view closes and also
+  // when the widget goes away or is handed another service, or the work
+  // would go on with nobody looking.
+  property var watchedStats: null
+  function releaseWatches() {
+    var held = watchedStats
+    watchedStats = null
+    try {
+      if (held) {
+        if (watching) held.watchProcesses(false)
+        if (watchingNet) held.watchNetPrograms(false)
+        if (watchingDisk) held.watchDiskProcesses(false)
+        if (watchingGpu) held.watchGpuProcesses(false)
+        if (watchingPublic) held.watchPublicAddress(false)
+      }
+    } catch (error) {
+      // The service is gone, and its count with it.
+    }
+    watching = false; watchingNet = false; watchingDisk = false
+    watchingGpu = false; watchingPublic = false
+  }
+  // The service to ask, after giving back whatever an earlier one was asked.
+  function watchedService() {
+    var current = stats || null
+    if (current !== watchedStats) {
+      releaseWatches()
+      watchedStats = current
+    }
+    return current
+  }
+
   // The process list costs a `top` run every few seconds, so ask for it only
   // while a view that shows it is open.
   readonly property bool wantsProcesses: opened && (active === "cpu" || active === "memory")
   property bool watching: false
   function syncWatch() {
-    if (!stats || wantsProcesses === watching) return
-    stats.watchProcesses(wantsProcesses)
+    var service = watchedService()
+    if (!service || wantsProcesses === watching) return
+    service.watchProcesses(wantsProcesses)
     watching = wantsProcesses
   }
   onWantsProcessesChanged: syncWatch()
@@ -155,8 +189,9 @@ Panel {
   readonly property bool wantsNetPrograms: opened && active === "network"
   property bool watchingNet: false
   function syncNetWatch() {
-    if (!stats || wantsNetPrograms === watchingNet) return
-    stats.watchNetPrograms(wantsNetPrograms)
+    var service = watchedService()
+    if (!service || wantsNetPrograms === watchingNet) return
+    service.watchNetPrograms(wantsNetPrograms)
     watchingNet = wantsNetPrograms
   }
   onWantsNetProgramsChanged: syncNetWatch()
@@ -165,8 +200,9 @@ Panel {
   readonly property bool wantsDiskProcesses: opened && active === "disk"
   property bool watchingDisk: false
   function syncDiskWatch() {
-    if (!stats || wantsDiskProcesses === watchingDisk) return
-    stats.watchDiskProcesses(wantsDiskProcesses)
+    var service = watchedService()
+    if (!service || wantsDiskProcesses === watchingDisk) return
+    service.watchDiskProcesses(wantsDiskProcesses)
     watchingDisk = wantsDiskProcesses
   }
   onWantsDiskProcessesChanged: syncDiskWatch()
@@ -174,8 +210,9 @@ Panel {
   readonly property bool wantsGpuProcesses: opened && active === "gpu"
   property bool watchingGpu: false
   function syncGpuWatch() {
-    if (!stats || wantsGpuProcesses === watchingGpu) return
-    stats.watchGpuProcesses(wantsGpuProcesses)
+    var service = watchedService()
+    if (!service || wantsGpuProcesses === watchingGpu) return
+    service.watchGpuProcesses(wantsGpuProcesses)
     watchingGpu = wantsGpuProcesses
   }
   onWantsGpuProcessesChanged: syncGpuWatch()
@@ -184,8 +221,9 @@ Panel {
   readonly property bool wantsPublicAddress: wantsNetPrograms && showPublicAddress
   property bool watchingPublic: false
   function syncPublicWatch() {
-    if (!stats || wantsPublicAddress === watchingPublic) return
-    stats.watchPublicAddress(wantsPublicAddress)
+    var service = watchedService()
+    if (!service || wantsPublicAddress === watchingPublic) return
+    service.watchPublicAddress(wantsPublicAddress)
     watchingPublic = wantsPublicAddress
   }
   onWantsPublicAddressChanged: syncPublicWatch()
@@ -195,14 +233,9 @@ Panel {
   }
 
   onStatsChanged: {
-    watching = false; watchingNet = false; watchingPublic = false
-    watchingDisk = false; watchingGpu = false
     syncWatch(); syncNetWatch(); syncPublicWatch(); syncDiskWatch(); syncGpuWatch()
   }
-  Component.onDestruction: {
-    if (watching && stats) stats.watchProcesses(false)
-    if (watchingNet && stats) stats.watchNetPrograms(false)
-  }
+  Component.onDestruction: releaseWatches()
 
   // ---- shared look, read by the views as `ctx`
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground

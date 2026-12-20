@@ -374,10 +374,12 @@ Item {
 
   // The one request this plugin makes outside the machine, and only when
   // asked to: see publicAddress above. One reply carries both the address
-  // and the country.
+  // and the country. A real reply is a few hundred bytes; curl gives up on
+  // one over 4 KiB, and head makes sure no more than that is ever read in
+  // here, whatever the server sends and however it sends it.
   Process {
     id: publicProc
-    command: ["curl", "-fsS", "--max-time", "5", "--proto", "=https", "https://1.1.1.1/cdn-cgi/trace"]
+    command: ["sh", "-c", "curl -fsS --max-time 5 --max-filesize 4096 --proto =https https://1.1.1.1/cdn-cgi/trace | head -c 4096"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
