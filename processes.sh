@@ -57,7 +57,7 @@ if [[ ${1:-} == --gpu ]]; then
     # card1-eDP-1 and the like are a card's outputs, not cards.
     [[ $name == *-* || ! -e $card/device ]] && continue
     first_line "$card/device/power/runtime_status"
-    [[ $value == suspended ]] && continue
+    [[ $value == suspended || $value == suspending ]] && continue
     for node in "$card"/device/drm/card[0-9]* "$card"/device/drm/renderD*; do
       [[ -e $node && -e $dev/dri/${node##*/} ]] || continue
       nodes+=("$dev/dri/${node##*/}")
@@ -74,28 +74,31 @@ if [[ ${1:-} == --gpu ]]; then
       [[ $fd -ef ${nodes[i]} ]] || continue
       pid="${fd%/fd/*}"
       info="$pid/fdinfo/${fd##*/}"
-      [[ -r $info ]] || continue
-      lines=()
-      id=""
-      while IFS= read -r line; do
-        case "$line" in
-          drm-client-id:*)
-            id="${line#*:}"
-            id="${id//[[:space:]]/}"
-            lines+=("$line")
-            ;;
-          drm-engine-* | drm-cycles-* | drm-total-cycles-*) lines+=("$line") ;;
-        esac
-      done <"$info" 2>/dev/null
-      # One program can hold a client through several handles, and hand it
-      # to another; the first holder found speaks for it.
-      [[ -n $id && -z ${seen[${node_cards[i]}/$id]:-} ]] || continue
-      seen[${node_cards[i]}/$id]=1
-      first_line "$pid/comm"
-      echo "@ ${node_cards[i]}"
-      printf '%s\n' "${lines[@]}"
-      echo "gauges-pid: ${pid##*/}"
-      echo "gauges-name: $value"
+      if [[ -r $info ]]; then
+        lines=()
+        id=""
+        while IFS= read -r line; do
+          case "$line" in
+            drm-client-id:*)
+              id="${line#*:}"
+              id="${id//[[:space:]]/}"
+              lines+=("$line")
+              ;;
+            drm-engine-* | drm-cycles-* | drm-total-cycles-*) lines+=("$line") ;;
+          esac
+        done <"$info" 2>/dev/null
+        # One program can hold a client through several handles, and hand it
+        # to another; the first holder found speaks for it.
+        if [[ -n $id && -z ${seen[${node_cards[i]}/$id]:-} ]]; then
+          seen[${node_cards[i]}/$id]=1
+          first_line "$pid/comm"
+          echo "@ ${node_cards[i]}"
+          printf '%s\n' "${lines[@]}"
+          echo "gauges-pid: ${pid##*/}"
+          echo "gauges-name: $value"
+        fi
+      fi
+      break
     done
   done
   exit 0

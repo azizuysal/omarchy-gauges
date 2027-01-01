@@ -352,7 +352,14 @@ function parseAddresses(text) {
 function looksLikeAddress(value) {
   var text = typeof value === "string" ? value.trim() : ""
   if (text.length < 2 || text.length > 45) return ""
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(text)) return text
+  var ipv4 = text.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (ipv4) {
+    for (var i = 1; i <= 4; i++) {
+      var octet = ipv4[i]
+      if ((octet.length > 1 && octet[0] === "0") || Number(octet) > 255) return ""
+    }
+    return text
+  }
   return /^[0-9a-fA-F:.]+$/.test(text) && text.indexOf(":") !== -1 ? text : ""
 }
 
@@ -700,9 +707,17 @@ function parseNvidiaPmon(text) {
   return rows
 }
 
+function normalizePciBusId(value) {
+  var text = String(value || "").trim().toLowerCase()
+  var match = text.match(/^([0-9a-f]{4,8}):([0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f])$/)
+  if (!match) return text
+  return match[1].replace(/^0+([0-9a-f]{4})$/, "$1") + ":" + match[2]
+}
+
 // `clientLoad` is drmLoad's result, used for cards that give no figure.
 function parseGpus(lines, names, nvidiaLines, clientLoad) {
   var gpus = []
+  var gpuSlots = []
   for (var i = 0; i < lines.length; i++) {
     var f = lines[i].split("|")
     if (f.length < 3 || f[0] === "") continue
@@ -727,17 +742,42 @@ function parseGpus(lines, names, nvidiaLines, clientLoad) {
       freq: freq,
       freqMax: freqMax
     })
+    gpuSlots.push(normalizePciBusId(f[10]))
   }
 
   // The proprietary NVIDIA driver publishes nothing in sysfs; nvidia-smi is
-  // the only source, matched to NVIDIA cards in the order both list them.
-  var nvidiaCards = gpus.filter(function(gpu) { return gpu.vendor === "NVIDIA" })
+  // the only source. Match by PCI bus ID when reported, otherwise by order.
+  var nvidiaEntries = []
+  for (var g = 0; g < gpus.length; g++) {
+    if (gpus[g].vendor === "NVIDIA") nvidiaEntries.push({ gpu: gpus[g], slot: gpuSlots[g], matched: false })
+  }
   var rows = nvidiaLines || []
   for (var n = 0; n < rows.length; n++) {
     var cols = rows[n].split(",").map(function(col) { return col.trim() })
     if (cols.length < 7) continue
-    var target = nvidiaCards[n]
-    if (!target) {
+    var entry = null
+    var busId = cols.length >= 8 ? normalizePciBusId(cols[7]) : ""
+    if (busId !== "") {
+      for (var k = 0; k < nvidiaEntries.length; k++) {
+        if (!nvidiaEntries[k].matched && nvidiaEntries[k].slot === busId) {
+          entry = nvidiaEntries[k]
+          break
+        }
+      }
+    }
+    if (!entry) {
+      for (var u = 0; u < nvidiaEntries.length; u++) {
+        if (!nvidiaEntries[u].matched) {
+          entry = nvidiaEntries[u]
+          break
+        }
+      }
+    }
+    var target = null
+    if (entry) {
+      entry.matched = true
+      target = entry.gpu
+    } else {
       target = { id: "nvidia" + cols[0], vendor: "NVIDIA", asleep: false, freq: null, freqMax: null }
       gpus.push(target)
     }

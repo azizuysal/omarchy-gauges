@@ -17,7 +17,7 @@ Column {
     title: root.ctx.strings.t("memory.title")
     caption: root.memory.total > 0 ? root.ctx.strings.t("memory.total").arg(root.ctx.bytesText(root.memory.total)) : ""
     value: root.memory.total > 0 ? root.ctx.percentText(root.memory.fraction, 0) : ""
-    valueColor: root.ctx.levelColor(root.memory.fraction, 0.9)
+    valueColor: root.ctx.levelColor(root.memory.fraction, root.ctx.warnAt)
   }
 
   // Solid for what programs hold, faint for cache the kernel would give back.
@@ -25,7 +25,7 @@ Column {
     ctx: root.ctx
     fraction: root.memory.fraction
     extra: root.memory.total > 0 ? root.memory.cache / root.memory.total : 0
-    fillColor: root.ctx.levelColor(root.memory.fraction, 0.9)
+    fillColor: root.ctx.levelColor(root.memory.fraction, root.ctx.warnAt)
   }
 
   Row {

@@ -500,3 +500,45 @@ test("an interface, disk, card or engine named like a built-in is read like any 
   }
   builtInsUntouched()
 })
+
+test("parseGpus pairs multiple NVIDIA cards by PCI bus ID even when order differs", () => {
+  const gpus = Model.parseGpus([
+    "card1|0x10de|awake||||||||0000:01:00.0",
+    "card2|0x10de|awake||||||||0000:02:00.0"
+  ], {}, [
+    "0, Card Two, 80, 4096, 8192, 65, 120.0, 00000000:02:00.0",
+    "1, Card One, 20, 1024, 8192, 45, 50.0, 00000000:01:00.0"
+  ])
+  assert.equal(gpus[0].id, "card1")
+  assert.equal(gpus[0].name, "Card One")
+  assert.equal(gpus[0].busy, 0.2)
+  assert.equal(gpus[1].id, "card2")
+  assert.equal(gpus[1].name, "Card Two")
+  assert.equal(gpus[1].busy, 0.8)
+})
+
+test("parseTrace and parseAddresses reject out-of-range or leading-zero IPv4 addresses", () => {
+  for (const bad of ["256.0.0.1", "999.1.2.3", "01.2.3.4"]) {
+    assert.equal(Model.parseTrace(`ip=${bad}\nloc=US\n`).address, "")
+    const addresses = Model.parseAddresses(JSON.stringify([
+      { ifname: "eth0", addr_info: [{ family: "inet", local: bad, scope: "global" }] }
+    ]))
+    assert.deepEqual(addresses.eth0, { v4: [], v6: [] })
+  }
+  assert.deepEqual(Model.parseTrace("ip=0.0.0.0\nloc=US\n"), { address: "0.0.0.0", country: "US" })
+})
+
+test("views honor warnAt, 2-arg levelColor, and filtered empty state for netPrograms", () => {
+  const fs = require("node:fs")
+  const path = require("node:path")
+  const read = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8")
+  for (const view of ["MemoryView.qml", "DiskView.qml"]) {
+    const content = read(view)
+    assert.match(content, /levelColor\([^,]+,\s*root\.ctx\.warnAt\)/)
+    assert.doesNotMatch(content, /levelColor\([^,]+,\s*0\.9\)/)
+  }
+  assert.doesNotMatch(read("CoreBars.qml"), /levelColor\([^)]*,\s*2\)/)
+  const network = read("NetworkView.qml")
+  assert.match(network, /visibleNetPrograms/)
+  assert.match(network, /visible:\s*netProgramsList\.visibleNetPrograms\.length\s*===\s*0/)
+})

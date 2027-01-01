@@ -166,25 +166,28 @@ Column {
     }
 
     Column {
+      id: netProgramsList
+      // Packets nethogs could not tie to a program are background
+      // chatter (name lookups, discovery) unless there are a lot of them.
+      readonly property var visibleNetPrograms: root.stats.netPrograms.filter(function(entry) {
+        return !entry.unknown || entry.down + entry.up >= 16384
+      })
       width: parent.width
       spacing: Style.spacing.labelGap
 
       Repeater {
-        model: root.stats.netPrograms
+        model: netProgramsList.visibleNetPrograms
 
         StatRow {
           required property var modelData
           ctx: root.ctx
-          // Packets nethogs could not tie to a program are background
-          // chatter (name lookups, discovery) unless there are a lot of them.
-          visible: !modelData.unknown || modelData.down + modelData.up >= 16384
           label: modelData.unknown ? root.ctx.strings.t("network.unidentified") : modelData.name
           value: root.ctx.strings.t("network.updown").arg(root.ctx.rateText(modelData.down)).arg(root.ctx.rateText(modelData.up))
         }
       }
 
       Label {
-        visible: root.stats.netPrograms.length === 0
+        visible: netProgramsList.visibleNetPrograms.length === 0
         ctx: root.ctx
         dim: true
         text: root.ctx.strings.t(root.stats.netProgramsReady ? "network.quiet" : "common.measuring")

@@ -11,6 +11,10 @@ set -euo pipefail
 
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 id=$(jq -r '.id' "$source_dir/manifest.json")
+if [[ -z $id || $id == "." || $id == ".." || ! $id =~ ^[A-Za-z0-9._-]+$ ]]; then
+  echo "Invalid plugin id in manifest.json: $id" >&2
+  exit 1
+fi
 target="$HOME/.config/omarchy/plugins/$id"
 
 if [[ ${1:-} == --remove ]]; then

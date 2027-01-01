@@ -168,6 +168,8 @@ fi
 gpus=()
 gpu_signature=""
 watch_clients=0
+has_drm_nvidia=0
+has_nouveau=0
 clients_age=-1
 
 # Everything the card list is built from, as one string. Globbing is a
@@ -180,9 +182,11 @@ gpu_scan() {
 }
 
 discover_gpus() {
-  local card device gpu_hwmon candidate vendor driver source render
+  local card device gpu_hwmon candidate vendor driver source render pci_slot
   gpus=()
   watch_clients=0
+  has_drm_nvidia=0
+  has_nouveau=0
   for card in "$sys"/class/drm/card[0-9]*; do
     [[ ${card##*/} =~ ^card[0-9]+$ ]] || continue
     device="$card/device"
@@ -198,6 +202,8 @@ discover_gpus() {
 
     uevent_value "$device/uevent" DRIVER
     driver="$found"
+    uevent_value "$device/uevent" PCI_SLOT_NAME
+    pci_slot="$found"
     vendor=$(first_line "$device/vendor")
     [[ -z $vendor ]] && vendor="${driver:-unknown}"
 
@@ -208,13 +214,15 @@ discover_gpus() {
 
     if [[ -r $device/gpu_busy_percent ]]; then
       source=sysfs
-    elif [[ $vendor == 0x10de || $driver == nvidia* ]]; then
+    elif [[ $driver == nvidia* || ( $vendor == 0x10de && $driver != nouveau ) ]]; then
       source=nvidia
+      has_drm_nvidia=1
     else
       source=clients
       watch_clients=1
+      [[ $driver == nouveau ]] && has_nouveau=1
     fi
-    gpus+=("${card##*/}|$device|$vendor|$gpu_hwmon|$source")
+    gpus+=("${card##*/}|$device|$vendor|$gpu_hwmon|$source|$pci_slot")
   done
   clients_age=-1
 }
@@ -242,7 +250,7 @@ find_drm_clients() {
   drm_clients=()
 
   for gpu in "${gpus[@]}"; do
-    IFS='|' read -r card device _ _ source <<<"$gpu"
+    IFS='|' read -r card device _ _ source _ <<<"$gpu"
     [[ $source == clients ]] || continue
     for node in "$device"/drm/card[0-9]* "$device"/drm/renderD*; do
       [[ -e $node && -e $dev/dri/${node##*/} ]] || continue
@@ -303,7 +311,8 @@ gpu_signature="$gpu_scan_result"
 discover_gpus
 
 have_nvidia_smi=0
-[[ -z $root ]] && command -v nvidia-smi >/dev/null 2>&1 && have_nvidia_smi=1
+nvidia_smi_bin="${GAUGES_NVIDIA_SMI:-nvidia-smi}"
+[[ -z $root || -n ${GAUGES_NVIDIA_SMI:-} ]] && command -v "$nvidia_smi_bin" >/dev/null 2>&1 && have_nvidia_smi=1
 
 # ------------------------------------------------------------------- static
 
@@ -425,8 +434,9 @@ while :; do
   done
 
   echo "@@section gpus"
+  awake_nvidia=0
   for gpu in "${gpus[@]}"; do
-    IFS='|' read -r card device vendor gpu_hwmon source <<<"$gpu"
+    IFS='|' read -r card device vendor gpu_hwmon source pci_slot <<<"$gpu"
     status=$(first_line "$device/power/runtime_status")
     # Reading a sleeping discrete card's sensors wakes it, which costs
     # battery, so a suspended card is reported asleep and left alone.
@@ -434,6 +444,7 @@ while :; do
       echo "$card|$vendor|asleep"
       continue
     fi
+    [[ $source == nvidia ]] && awake_nvidia=1
     busy=$(first_line "$device/gpu_busy_percent")
     vram_used=$(first_line "$device/mem_info_vram_used")
     vram_total=$(first_line "$device/mem_info_vram_total")
@@ -451,7 +462,7 @@ while :; do
       freq=$(first_line "$device/tile0/gt0/freq0/act_freq")
       freq_max=$(first_line "$device/tile0/gt0/freq0/max_freq")
     fi
-    echo "$card|$vendor|awake|$busy|$vram_used|$vram_total|$temp|$power|$freq|$freq_max"
+    echo "$card|$vendor|awake|$busy|$vram_used|$vram_total|$temp|$power|$freq|$freq_max|$pci_slot"
   done
 
   if (( watch_clients )); then
@@ -463,9 +474,9 @@ while :; do
     emit_drm_clients
   fi
 
-  if (( have_nvidia_smi )); then
+  if (( have_nvidia_smi && (awake_nvidia || (!has_drm_nvidia && !has_nouveau)) )); then
     echo "@@section nvidia"
-    nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw \
+    "$nvidia_smi_bin" --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,pci.bus_id \
       --format=csv,noheader,nounits 2>/dev/null
   fi
 

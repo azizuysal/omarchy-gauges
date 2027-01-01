@@ -38,7 +38,7 @@ Item {
         width: parent.width
         radius: Math.min(2, width / 2)
         height: Math.max(slot.level > 0 ? 1 : 0, parent.height * slot.level)
-        color: root.ctx ? root.ctx.levelColor(slot.level, 0.9, 2) : "transparent"
+        color: root.ctx ? root.ctx.levelColor(slot.level, 0.9) : "transparent"
 
         Behavior on height { NumberAnimation { duration: Style.duration(280); easing.type: Easing.OutCubic } }
       }

@@ -50,8 +50,6 @@
   "network.none": "No network interfaces found",
   "network.down": "Down",
   "network.noAddress": "No address",
-  "network.received": "Received",
-  "network.sent": "Sent",
   "network.sinceBoot": "Since startup",
   "network.updown": "↓ %1  ↑ %2",
   "network.top": "Top processes",

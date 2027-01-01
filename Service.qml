@@ -83,8 +83,8 @@ Item {
   onNetWatchersChanged: {
     if (netWatchers > 0) {
       if (!addressProc.running) addressProc.running = true
-      if (netTool === "") nethogsProbe.running = true
-      else if (netTool === "ss" && !socketProc.running) socketProc.running = true
+      if (netTool !== "nethogs" && !nethogsProbe.running) nethogsProbe.running = true
+      if (netTool === "ss" && !socketProc.running) socketProc.running = true
     } else {
       // Stale by the time anyone looks again.
       _previousSockets = null
@@ -97,7 +97,7 @@ Item {
 
   // The addresses each interface holds, { name: { v4, v6 } }. Read while a
   // network panel is open.
-  property var netAddresses: ({})
+  property var netAddresses: Object.create(null)
   property bool _addressesRead: false
 
   // ---- public address
@@ -181,6 +181,7 @@ Item {
   }
   onGpuProcessWatchersChanged: {
     if (gpuProcessWatchers > 0) {
+      if (root._hasNvidia && !nvidiaPmonProc.running) nvidiaPmonProc.running = true
       if (!gpuClientProc.running) gpuClientProc.running = true
     } else {
       _previousGpuClients = null
@@ -194,7 +195,14 @@ Item {
   function watchProcesses(on) {
     processWatchers = Math.max(0, processWatchers + (on ? 1 : -1))
   }
-  onProcessWatchersChanged: if (processWatchers > 0 && !topProc.running) topProc.running = true
+  onProcessWatchersChanged: {
+    if (processWatchers > 0) {
+      if (!topProc.running) topProc.running = true
+    } else {
+      topByCpu = []
+      topByMemory = []
+    }
+  }
 
   function refreshFilesystems() {
     if (!dfProc.running) dfProc.running = true
@@ -210,7 +218,7 @@ Item {
   // ---------------------------------------------------------------- frames
 
   property var _lines: []
-  property var _static: ({ cpuModel: "", blocks: [], gpuNames: {} })
+  property var _static: ({ cpuModel: "", blocks: [], gpuNames: Object.create(null) })
   property var _previousCpu: null
   property var _previousDisks: null
   property var _previousClients: null
@@ -399,8 +407,13 @@ Item {
     id: nethogsProbe
     command: ["sh", "-c", "exec nethogs -t -c 1 -d 1 >/dev/null 2>&1"]
     onExited: function(exitCode) {
-      root.netTool = exitCode === 0 ? "nethogs" : "ss"
-      if (root.netTool === "ss" && root.netWatchers > 0) socketProc.running = true
+      if (exitCode === 0) {
+        root.netTool = "nethogs"
+        root._previousSockets = null
+      } else {
+        root.netTool = "ss"
+        if (root.netWatchers > 0 && !socketProc.running) socketProc.running = true
+      }
     }
   }
 
@@ -412,6 +425,13 @@ Item {
     running: root.netWatchers > 0 && root.netTool === "nethogs"
     stdout: SplitParser {
       onRead: function(line) { root.consumeNethogs(line) }
+    }
+    onExited: {
+      if (root.netWatchers > 0 && root.netTool === "nethogs") {
+        root.netTool = "ss"
+        root._nethogsLines = []
+        if (!socketProc.running) socketProc.running = true
+      }
     }
   }
 
@@ -507,7 +527,13 @@ Item {
     environment: ({ LC_ALL: "C" })
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root._nvidiaProcesses = Model.parseNvidiaPmon(text)
+      onStreamFinished: {
+        if (root.gpuProcessWatchers === 0) return
+        root._nvidiaProcesses = Model.parseNvidiaPmon(text)
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) root._nvidiaProcesses = []
     }
   }
 
@@ -530,6 +556,7 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (root.processWatchers === 0) return
         var rows = Model.parseTop(text)
         root.topByCpu = Model.topProcesses(rows, "cpu", 5)
         root.topByMemory = Model.topProcesses(rows, "memory", 5)

@@ -17,7 +17,7 @@ Column {
     title: root.ctx.strings.t("disk.title")
     caption: root.primary ? root.ctx.strings.t("disk.free").arg(root.ctx.bytesText(root.primary.available)) : ""
     value: root.primary ? root.ctx.percentText(root.primary.fraction, 0) : ""
-    valueColor: root.ctx.levelColor(root.primary ? root.primary.fraction : 0, 0.9)
+    valueColor: root.ctx.levelColor(root.primary ? root.primary.fraction : 0, root.ctx.warnAt)
   }
 
   Column {
@@ -56,7 +56,7 @@ Column {
         Meter {
           ctx: root.ctx
           fraction: volume.modelData.fraction
-          fillColor: root.ctx.levelColor(volume.modelData.fraction, 0.9)
+          fillColor: root.ctx.levelColor(volume.modelData.fraction, root.ctx.warnAt)
         }
       }
     }

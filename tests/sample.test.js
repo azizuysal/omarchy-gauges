@@ -31,8 +31,8 @@ function machine(files) {
   return root
 }
 
-function sample(root) {
-  const out = execFileSync("bash", [script, "--once"], { env: { ...process.env, GAUGES_ROOT: root }, encoding: "utf8" })
+function sample(root, extraEnv = {}) {
+  const out = execFileSync("bash", [script, "--once"], { env: { ...process.env, GAUGES_ROOT: root, ...extraEnv }, encoding: "utf8" })
   fs.rmSync(root, { recursive: true, force: true })
   const blocks = []
   let lines = []
@@ -148,7 +148,7 @@ test("Intel laptop: package temperature, card measured through its programs", ()
     ...client(77, 4, "renderD128", "drm-driver:\ti915\ndrm-client-id:\t34\ndrm-engine-render:\t500 ns\n")
   }))
   assert.equal(Model.parseTemps(frame.sections.temps).cpu, 55)
-  assert.deepEqual(frame.sections.gpus, ["card1|0x8086|awake||||||600|1250"])
+  assert.deepEqual(frame.sections.gpus, ["card1|0x8086|awake||||||600|1250|0000:00:02.0"])
   assert.deepEqual(frame.sections.drmclients, ["@ card1", "drm-client-id:\t34", "drm-engine-render:\t500 ns"])
 })
 
@@ -209,4 +209,87 @@ test("processes.sh --gpu names the holder of each client and skips sleeping card
     ...client(77, 4, "renderD128", "pos:\t0\ndrm-driver:\ti915\ndrm-client-id:\t34\ndrm-engine-render:\t500 ns\n")
   }))
   assert.equal(out, "@ card1\ndrm-client-id:\t34\ndrm-engine-render:\t500 ns\ngauges-pid: 77\ngauges-name: player\n")
+})
+
+function fakeNvidiaSmi(markerPath, output) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gauges-nvsmi-"))
+  const bin = path.join(dir, "nvidia-smi")
+  fs.writeFileSync(bin, `#!/bin/sh\ntouch ${JSON.stringify(markerPath)}\nprintf '%s\\n' ${JSON.stringify(output)}\n`, { mode: 0o755 })
+  return { dir, bin }
+}
+
+test("sample.sh skips nvidia-smi when NVIDIA cards are suspended or suspending", () => {
+  for (const status of ["suspended", "suspending"]) {
+    const markerDir = fs.mkdtempSync(path.join(os.tmpdir(), "gauges-marker-"))
+    const marker = path.join(markerDir, "ran")
+    const fake = fakeNvidiaSmi(marker, "0, RTX, 50, 1024, 8192, 60, 40.0, 00000000:01:00.0")
+    try {
+      const { frame } = sample(machine({
+        "sys/class/drm/card1/device/vendor": "0x10de\n",
+        "sys/class/drm/card1/device/uevent": "DRIVER=nvidia\nPCI_SLOT_NAME=0000:01:00.0\n",
+        "sys/class/drm/card1/device/power/runtime_status": `${status}\n`,
+        "sys/class/drm/card1/device/drm/renderD128/dev": "226:128\n"
+      }), { GAUGES_NVIDIA_SMI: fake.bin })
+      assert.equal(fs.existsSync(marker), false, `nvidia-smi must not run when status=${status}`)
+      assert.deepEqual(frame.sections.gpus, ["card1|0x10de|asleep"])
+      assert.equal(frame.sections.nvidia, undefined)
+    } finally {
+      fs.rmSync(fake.dir, { recursive: true, force: true })
+      fs.rmSync(markerDir, { recursive: true, force: true })
+    }
+  }
+})
+
+test("sample.sh invokes nvidia-smi with PCI bus ID for awake NVIDIA cards", () => {
+  const markerDir = fs.mkdtempSync(path.join(os.tmpdir(), "gauges-marker-"))
+  const marker = path.join(markerDir, "ran")
+  const row = "0, RTX 4070, 35, 2048, 12282, 55, 80.5, 00000000:01:00.0"
+  const fake = fakeNvidiaSmi(marker, row)
+  try {
+    const { frame } = sample(machine({
+      "sys/class/drm/card1/device/vendor": "0x10de\n",
+      "sys/class/drm/card1/device/uevent": "DRIVER=nvidia\nPCI_SLOT_NAME=0000:01:00.0\n",
+      "sys/class/drm/card1/device/power/runtime_status": "active\n",
+      "sys/class/drm/card1/device/drm/renderD128/dev": "226:128\n"
+    }), { GAUGES_NVIDIA_SMI: fake.bin })
+    assert.equal(fs.existsSync(marker), true)
+    assert.deepEqual(frame.sections.gpus, ["card1|0x10de|awake||||||||0000:01:00.0"])
+    assert.deepEqual(frame.sections.nvidia, [row])
+  } finally {
+    fs.rmSync(fake.dir, { recursive: true, force: true })
+    fs.rmSync(markerDir, { recursive: true, force: true })
+  }
+})
+
+test("sample.sh reads nouveau cards through DRM fdinfo without calling nvidia-smi", () => {
+  const markerDir = fs.mkdtempSync(path.join(os.tmpdir(), "gauges-marker-"))
+  const marker = path.join(markerDir, "ran")
+  const fake = fakeNvidiaSmi(marker, "0, should-not-run, 0, 0, 0, 0, 0, 00000000:01:00.0")
+  try {
+    const { frame } = sample(machine({
+      "sys/class/drm/card1/device/vendor": "0x10de\n",
+      "sys/class/drm/card1/device/uevent": "DRIVER=nouveau\nPCI_SLOT_NAME=0000:01:00.0\n",
+      "sys/class/drm/card1/device/power/runtime_status": "active\n",
+      "sys/class/drm/card1/device/drm/renderD128/dev": "226:128\n",
+      ...client(90, 5, "renderD128", "drm-driver:\tnouveau\ndrm-client-id:\t7\ndrm-engine-render:\t1000 ns\n")
+    }), { GAUGES_NVIDIA_SMI: fake.bin })
+    assert.equal(fs.existsSync(marker), false)
+    assert.equal(frame.sections.nvidia, undefined)
+    assert.deepEqual(frame.sections.drmclients, ["@ card1", "drm-client-id:\t7", "drm-engine-render:\t1000 ns"])
+  } finally {
+    fs.rmSync(fake.dir, { recursive: true, force: true })
+    fs.rmSync(markerDir, { recursive: true, force: true })
+  }
+})
+
+test("processes.sh --gpu skips suspending cards as well as suspended ones", () => {
+  const out = processes("--gpu", machine({
+    "sys/class/drm/card2/device/power/runtime_status": "suspending\n",
+    "sys/class/drm/card2/device/drm/renderD129/dev": "226:129\n",
+    "dev/dri/renderD129": { link: "/dev/zero" },
+    "proc/88/fd/3": { link: "/dev/zero" },
+    "proc/88/fdinfo/3": "drm-client-id:\t9\ndrm-engine-gfx:\t5 ns\n",
+    "proc/88/comm": "sleeper\n"
+  }))
+  assert.equal(out, "")
 })
